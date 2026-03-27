@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<link rel="icon" href="data:,">
+<title>Geo Wavetable Synth</title>
+
+<!-- Cesium 1.136 -->
+<script src="https://cesium.com/downloads/cesiumjs/releases/1.136/Build/Cesium/Cesium.js"></script>
+<link href="https://cesium.com/downloads/cesiumjs/releases/1.136/Build/Cesium/Widgets/widgets.css" rel="stylesheet"/>
+
+<!-- geotiff.js — requis pour le driver NDVI (lecture COG Sentinel-2) -->
+<script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+
+<link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet"/>
+<script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="geo-wavetable-style.css"/>
+</head>
+<body>
+
+<div id="titlebar">
+  <div class="rack-screw"></div>
+  <div class="rack-screw"></div>
+  <div class="title">GEO WAVETABLE EXTRACTOR &nbsp;◈&nbsp; MAËL QUILLAT</div>
+  <div class="version">v3.0.0</div>
+  <div class="rack-screw"></div>
+  <div class="rack-screw"></div>
+</div>
+
+<div id="app">
+  <div id="panel">
+    <div id="panel-scroll">
+
+      <!-- ── RECHERCHE ── -->
+      <div class="panel-section">
+        <div class="section-label">Recherche</div>
+        <div id="search-wrap">
+          <input id="search-input" type="text" placeholder="Commune, ville, code postal…" autocomplete="off" spellcheck="false"/>
+          <button id="search-btn">ADD</button>
+        </div>
+        <div id="search-results"></div>
+      </div>
+
+      <!-- ── PARAMÈTRES ── -->
+      <div class="panel-section">
+        <div class="section-label">Paramètres</div>
+        <div class="param-row">
+          <span class="param-label">FRAMES</span>
+          <input type="range" id="frames-slider" min="8" max="256" step="8" value="64"/>
+          <span class="param-value" id="frames-val">64</span>
+        </div>
+        <div class="param-row">
+          <span class="param-label">SAMPLES</span>
+          <input type="range" id="samples-slider" min="32" max="512" step="32" value="128"/>
+          <span class="param-value" id="samples-val">128</span>
+        </div>
+        <div class="param-row">
+          <span class="param-label">ZONE</span>
+          <div class="zone-toggle" id="zone-toggle">
+            <button class="zone-btn active" id="zone-bbox"   data-mode="bbox">BBOX</button>
+            <button class="zone-btn"        id="zone-forme"  data-mode="forme">FORME</button>
+            <button class="zone-btn"        id="zone-cyclic" data-mode="cyclic">CYCLIC</button>
+          </div>
+        </div>
+        <div class="param-row">
+          <span class="param-label">MESH</span>
+          <button class="active" id="mesh-toggle-btn">MESH ON</button>
+        </div>
+      </div>
+
+      <!-- ── COURBES ── -->
+      <div class="panel-section">
+        <div class="section-label">Courbes</div>
+        <div class="curve-group curve-group--1">
+          <div class="curve-group-label">COURBE 1</div>
+          <div class="param-row">
+            <span class="param-label">START</span>
+            <input type="range" id="c1start-slider" min="0" max="100" step="1" value="5"/>
+            <span class="param-value" id="c1start-val">5%</span>
+          </div>
+          <div class="param-row">
+            <span class="param-label">END</span>
+            <input type="range" id="c1end-slider" min="0" max="100" step="1" value="45"/>
+            <span class="param-value" id="c1end-val">45%</span>
+          </div>
+        </div>
+        <div class="curve-group curve-group--2">
+          <div class="curve-group-label">COURBE 2</div>
+          <div class="param-row">
+            <span class="param-label">START</span>
+            <input type="range" id="c2start-slider" min="0" max="100" step="1" value="55"/>
+            <span class="param-value" id="c2start-val">55%</span>
+          </div>
+          <div class="param-row">
+            <span class="param-label">END</span>
+            <input type="range" id="c2end-slider" min="0" max="100" step="1" value="95"/>
+            <span class="param-value" id="c2end-val">95%</span>
+          </div>
+        </div>
+        <div class="param-row">
+          <span class="param-label">ROTATION</span>
+          <input type="range" id="angle-slider" min="0" max="100" step="1" value="0"/>
+          <span class="param-value" id="angle-val">0%</span>
+        </div>
+      </div>
+
+      <!-- ── STRUCTURES ── -->
+      <div class="panel-section">
+        <div class="section-label">Structures</div>
+        <button class="struct-toggle" id="struct-toggle">+ STRUCTURE</button>
+        <div class="struct-tip">Clique sur une crête ou un cours d'eau</div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════
+           MODULATION MULTI-SOURCE
+           ═══════════════════════════════════════════════ -->
+      <div class="panel-section panel-section--modulation">
+        <div class="section-label">Modulation</div>
+
+        <!-- ── Sélecteur moteur ── -->
+        <div class="mod-engine-row">
+          <button class="mod-engine-btn active" data-engine="osm"
+            title="Polygones OSM (forêts, zones urbaines)">OSM</button>
+          <button class="mod-engine-btn" data-engine="terrain"
+            title="Slope / Aspect calculés depuis les hauteurs">TERRAIN</button>
+          <button class="mod-engine-btn" data-engine="weather"
+            title="Météo actuelle via Open-Meteo">MÉTÉO</button>
+          <button class="mod-engine-btn" data-engine="ndvi"
+            title="Indice végétation NDVI via Sentinel-2">NDVI</button>
+          <button class="mod-engine-btn" data-engine="population"
+            title="Densité de population Kontur H3">POP</button>
+          <button class="mod-engine-btn" data-engine="elevation"
+            title="Profil altimétrique des sampling lines (sans requête réseau)">ELEV</button>
+        </div>
+
+        <!-- ── Sous-panel OSM ── -->
+        <div id="mod-sub-osm" class="mod-sub-panel">
+          <div class="mod-sub-label">Catégorie OSM</div>
+          <div class="mod-sub-toggle">
+            <button class="zone-btn mod-sub-btn mod-osm-btn active" data-osm="vegetation">VEG</button>
+            <button class="zone-btn mod-sub-btn mod-osm-btn"        data-osm="urban">URB</button>
+            <button class="zone-btn mod-sub-btn mod-osm-btn"        data-osm="mixed">MIX</button>
+          </div>
+          <div class="mod-legend">
+            <div class="mod-legend-item mod-legend--veg">
+              <span class="mod-legend-dot"></span>
+              <span>Forêts &amp; bois <em>[+0.45, +0.85]</em></span>
+            </div>
+            <div class="mod-legend-item mod-legend--urb">
+              <span class="mod-legend-dot"></span>
+              <span>Résidentiel / commercial <em>[-0.85, -0.45]</em></span>
+            </div>
+            <div class="mod-legend-item mod-legend--neutral">
+              <span class="mod-legend-dot"></span>
+              <span>Fond / eau <em>[≈ 0]</em></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── Sous-panel TERRAIN ── -->
+        <div id="mod-sub-terrain" class="mod-sub-panel" style="display:none">
+          <div class="mod-sub-label">Variable terrain</div>
+          <div class="mod-sub-toggle">
+            <button class="zone-btn mod-sub-btn mod-terrain-btn active" data-terrain="slope">SLOPE</button>
+            <button class="zone-btn mod-sub-btn mod-terrain-btn"        data-terrain="aspect">ASPECT</button>
+            <button class="zone-btn mod-sub-btn mod-terrain-btn"        data-terrain="roughness">ROUGH</button>
+          </div>
+          <div class="mod-info-block">
+            <div class="mod-info-item"><em>SLOPE</em> pente 0°→-1 · ≥45°→+1</div>
+            <div class="mod-info-item"><em>ASPECT</em> nord→+1 · sud→-1 (exposition)</div>
+            <div class="mod-info-item"><em>ROUGH</em> rugosité locale (écart-type σ)</div>
+            <div class="mod-info-note">Calcul local · zéro requête réseau</div>
+          </div>
+        </div>
+
+        <!-- ── Sous-panel MÉTÉO ── -->
+        <div id="mod-sub-weather" class="mod-sub-panel" style="display:none">
+          <div class="mod-sub-label">Variable météo</div>
+          <div class="mod-sub-toggle">
+            <button class="zone-btn mod-sub-btn mod-weather-btn active" data-weather="wind_speed">VENT</button>
+            <button class="zone-btn mod-sub-btn mod-weather-btn"        data-weather="temperature_2m">TEMP</button>
+            <button class="zone-btn mod-sub-btn mod-weather-btn"        data-weather="precipitation">PLUIE</button>
+          </div>
+          <div class="mod-info-block">
+            <div class="mod-info-item"><em>VENT</em> 0 km/h→-1 · 60 km/h→+1</div>
+            <div class="mod-info-item"><em>TEMP</em> minmax spatial [-1, +1]</div>
+            <div class="mod-info-item"><em>PLUIE</em> 0 mm/h→-1 · ≥10→+1</div>
+            <div class="mod-info-note">Open-Meteo · sans clé API · données actuelles</div>
+          </div>
+        </div>
+
+        <!-- ── Sous-panel NDVI ── -->
+        <div id="mod-sub-ndvi" class="mod-sub-panel" style="display:none">
+          <div class="mod-info-block">
+            <div class="mod-info-item"><em>NDVI</em> indice végétation Sentinel-2</div>
+            <div class="mod-info-item">eau / urbain → &lt; 0 → <em>-1</em></div>
+            <div class="mod-info-item">sol nu → 0–0.2 → <em>≈ 0</em></div>
+            <div class="mod-info-item">forêt dense → &gt; 0.5 → <em>+1</em></div>
+            <div class="mod-info-note">Planetary Computer · sans clé · scène &lt; 90j</div>
+          </div>
+        </div>
+
+        <!-- ── Sous-panel POPULATION ── -->
+        <div id="mod-sub-population" class="mod-sub-panel" style="display:none">
+          <div class="mod-info-block">
+            <div class="mod-info-item"><em>POP</em> densité de population H3 (Kontur)</div>
+            <div class="mod-info-item">désert / rural → 0 hab/km² → <em>-1</em></div>
+            <div class="mod-info-item">banlieue → ~100 hab/km² → <em>≈ 0</em></div>
+            <div class="mod-info-item">centre urbain → ≥10k hab/km² → <em>+1</em></div>
+            <div class="mod-info-note">Kontur Population tiles · sans clé API · échelle log</div>
+          </div>
+        </div>
+
+        <!-- ── Sous-panel ELEVATION ── -->
+        <div id="mod-sub-elevation" class="mod-sub-panel" style="display:none">
+          <div class="mod-sub-label">Variable d'altitude</div>
+          <div class="mod-sub-toggle">
+            <button class="zone-btn mod-sub-btn mod-elev-btn active" data-elev="mean_altitude">ALT</button>
+            <button class="zone-btn mod-sub-btn mod-elev-btn"        data-elev="altitude_range">RANGE</button>
+            <button class="zone-btn mod-sub-btn mod-elev-btn"        data-elev="altitude_skew">SKEW</button>
+          </div>
+          <div class="mod-info-block">
+            <div class="mod-info-item"><em>ALT</em> altitude moy. frame → haut vs bas</div>
+            <div class="mod-info-item"><em>RANGE</em> max–min par frame → relief accidenté vs plat</div>
+            <div class="mod-info-item"><em>SKEW</em> asymétrie → profil montant vs descendant</div>
+            <div class="mod-info-note">Calcul local · zéro requête réseau · utilise les hauteurs Cesium déjà drappées</div>
+          </div>
+        </div>
+
+        <div class="mod-repeat-row">
+          <span class="mod-sub-label">AGRÉGATION</span>
+          <div class="mod-repeat-toggle">
+            <button class="mod-aggr-btn active" data-aggr="mean">MEAN</button>
+            <button class="mod-aggr-btn"        data-aggr="median">MED</button>
+          </div>
+        </div>
+
+        <div class="mod-repeat-row">
+          <span class="mod-sub-label">RÉPÉTITIONS</span>
+          <div class="mod-repeat-toggle">
+            <button class="mod-repeat-btn active" data-repeat="1">×1</button>
+            <button class="mod-repeat-btn" data-repeat="8">×8</button>
+            <button class="mod-repeat-btn" data-repeat="16">×16</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── FILE D'EXPORT ── -->
+      <div id="queue-label">
+        <div class="section-label">File d'export</div>
+      </div>
+      <div id="queue">
+        <div class="queue-empty">— AUCUNE ZONE —</div>
+      </div>
+
+    </div><!-- /panel-scroll -->
+
+    <!-- ── ACTIONS ── -->
+    <div id="panel-actions">
+      <div class="action-row">
+        <span>WAVETABLES PRÊTES</span>
+        <span class="count-badge" id="count-badge">0</span>
+      </div>
+      <button id="export-curves-btn" disabled>⬇ EXPORTER COURBES</button>
+      <button id="export-btn" disabled>⬇ EXPORTER JSON</button>
+      <button id="export-modulation-btn" disabled>⬇ EXPORTER MODULATION</button>
+      <button id="reset-btn">⟳ RESET</button>
+    </div>
+  </div><!-- /panel -->
+
+  <!-- ── MAP ── -->
+  <div id="map-container">
+    <div id="map"></div>
+
+    <div id="token-banner">
+      <h2>◈ CESIUM ION TOKEN REQUIS</h2>
+      <p>Aucun token Cesium Ion n'a été trouvé dans ce navigateur.<br/>
+      Ouvre d'abord le projet principal, ou entre ton token ci-dessous.</p>
+      <input id="token-input" type="text" placeholder="eyJhbGciOiJIUzI1NiIs…"/>
+      <button id="token-save-btn">VALIDER</button>
+      <p class="token-hint">Créer un token : <span>ion.cesium.com/tokens</span></p>
+    </div>
+
+    <div id="map-legend">
+      <div class="legend-title">Couches</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#5db87a;"></div><span>Polygone zone</span></div>
+      <div class="legend-item"><div class="legend-dot" style="background:#44ee66;"></div><span>Lignes de sampling</span></div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ffcc00;"></div><span>Courbe 1</span></div>
+      <div class="legend-item"><div class="legend-dot" style="background:#00ccff;"></div><span>Courbe 2</span></div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ff8800;"></div><span>Jonctions</span></div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ff44aa;"></div><span>Structure</span></div>
+    </div>
+
+    <div id="basemap-selector">
+      <div class="basemap-label">FOND</div>
+      <button class="basemap-btn active" data-basemap="satellite-hybrid" title="Google Satellite + labels">SAT+</button>
+      <button class="basemap-btn" data-basemap="satellite"        title="Google Satellite pur">SAT</button>
+      <button class="basemap-btn" data-basemap="osm"              title="OpenStreetMap standard">OSM</button>
+      <button class="basemap-btn" data-basemap="terrain"          title="Relief Stadia">TER</button>
+      <button class="basemap-btn" data-basemap="dark"             title="CartoDB Dark">DRK</button>
+    </div>
+
+    <div id="map-info">
+      <div class="info-header">Infos patch</div>
+      <div class="info-row"><span>COMMUNE</span><span class="info-val" id="info-name">—</span></div>
+      <div class="info-row"><span>GRILLE</span><span class="info-val"  id="info-pts">—</span></div>
+      <div class="info-row"><span>EMPRISE</span><span class="info-val" id="info-bbox">—</span></div>
+      <div class="info-row"><span>TERRAIN</span><span class="info-val" id="info-terrain">Cesium WT</span></div>
+    </div>
+  </div><!-- /map-container -->
+</div><!-- /app -->
+
+<div id="toast"></div>
+<div id="loading-banner" style="display:none">
+  <div class="loading-spinner"></div>
+  <span id="loading-msg">Chargement…</span>
+</div>
+<div id="cesiumContainer"></div>
+
+<script type="module">
+import { initMap, initBasemapSelector }              from './ui/map.js';
+import { initStructures }                       from './ui/panel-structures.js';
+import { setupParams }                          from './ui/params.js';
+import { initSearch }                           from './ui/search.js';
+import { renderQueue, updateExportBtn,
+         initExport, syncModSubPanel }          from './ui/queue.js';
+import { showToast }                            from './ui/toast.js';import { getStoredToken, saveToken,
+         resetTerrainProvider,
+         initCesiumTerrain }                    from './core/terrain.js';
+import { appState }                             from './core/state.js';
+
+initMap();
+initBasemapSelector();
+setupParams();
+initStructures();
+initSearch();
+initExport();
+
+// Sync état initial du sous-panel modulation
+syncModSubPanel(appState.modulationEngine ?? 'osm');
+
+// Sync boutons moteur actif
+document.querySelectorAll('.mod-engine-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.engine === appState.modulationEngine)
+);
+
+// Sync sous-boutons OSM / terrain / weather / elevation
+document.querySelectorAll('.mod-osm-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.osm === appState.modulationOsmSrc)
+);
+document.querySelectorAll('.mod-terrain-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.terrain === appState.modulationTerrain)
+);
+document.querySelectorAll('.mod-weather-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.weather === appState.modulationWeather)
+);
+document.querySelectorAll('.mod-elev-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.elev === (appState.modulationElev ?? 'mean_altitude'))
+);
+document.querySelectorAll('.mod-aggr-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.aggr === appState.modulationAggregation)
+);
+document.querySelectorAll('.mod-repeat-btn').forEach(b =>
+  b.classList.toggle('active', +b.dataset.repeat === appState.modulationRepeat)
+);
+
+// Sync sliders et zone depuis l'état persisté
+document.querySelectorAll('#zone-toggle .zone-btn').forEach(b =>
+  b.classList.toggle('active', b.dataset.mode === appState.zoneMode)
+);
+const mbt = document.getElementById('mesh-toggle-btn');
+if (mbt) { mbt.classList.toggle('active', appState.showMesh); mbt.textContent = appState.showMesh ? 'MESH ON' : 'MESH OFF'; }
+
+// Token banner
+function checkTokenBanner() {
+  if (!getStoredToken()) document.getElementById('token-banner').classList.add('visible');
+}
+document.getElementById('token-save-btn').addEventListener('click', () => {
+  const val = document.getElementById('token-input').value.trim();
+  if (!val) { showToast('Token vide !', true); return; }
+  saveToken(val);
+  document.getElementById('token-banner').classList.remove('visible');
+  resetTerrainProvider();
+  showToast('Token Cesium sauvegardé ✓');
+  initCesiumTerrain().catch(() => {});
+});
+
+checkTokenBanner();
+if (getStoredToken()) initCesiumTerrain().catch(() => {});
+</script>
+</body>
+</html>
